@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "SnapLoop — Screen Snipper & Auto-Click Capture",
   "short_name": "SnapLoop",
-  "version": "1.0.0",
-  "description": "Capture current tab, custom rectangle coordinates, or full screen with automated click-and-snapshot loops. Export to PDF, PNG, or JPG.",
+  "version": "1.1.0",
+  "description": "Capture current tab, custom rectangle, or full screen with automated loops that track dynamically moving buttons or coordinates. Export PDF, PNG, or JPG.",
   "icons": {
     "16": "icons/icon16.png",
     "32": "icons/icon32.png",

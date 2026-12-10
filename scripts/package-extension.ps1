@@ -18,12 +18,11 @@ if ([string]::IsNullOrWhiteSpace($version)) {
 
 New-Item -ItemType Directory -Force -Path $distDir | Out-Null
 
+# Clean older versioned archives in dist/ so dist/ always holds the current canonical release zip
+Get-ChildItem -Path $distDir -Filter "snaploop-chrome-extension-v*.zip" -File -ErrorAction SilentlyContinue | Remove-Item -Force
+
 $zipName = "snaploop-chrome-extension-v$version.zip"
 $zipPath = Join-Path $distDir $zipName
-
-if (Test-Path $zipPath) {
-    Remove-Item -Force $zipPath
-}
 
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem

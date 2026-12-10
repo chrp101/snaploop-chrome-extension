@@ -1,14 +1,17 @@
-// SnapLoop Controller — Side Panel & Popout Studio
-// Handles Rectangle / Tab / Full-Screen captures, automated click-and-capture loops, and PDF/PNG/JPG exports.
+// SnapLoop Controller (v1.1.0) — Side Panel & Popout Studio
+// Supports Smart Dynamic Button Tracking (moving positions), Fixed Coordinates,
+// Rectangle / Tab / Full-Screen captures, automated loops, and PDF/PNG/JPG exports.
 
 (() => {
   const DEFAULT_SETTINGS = {
     captureMode: 'rectangle', // 'rectangle' | 'tab' | 'fullscreen'
     rect: { x: 100, y: 100, width: 600, height: 400, dpr: 1, viewportWidth: 1280, viewportHeight: 720 },
+    clickTargetMode: 'element', // 'element' | 'coordinates'
+    elementTarget: null,
     clickPoint: { x: 500, y: 300, label: 'manual coordinates' },
     loopCount: 5,
     loopDelay: 1000,
-    sequenceOrder: 'click_then_snap', // 'click_then_snap' | 'snap_then_click'
+    sequenceOrder: 'snap_then_click', // 'snap_then_click' | 'click_then_snap'
     outputFormat: 'pdf', // 'pdf' | 'png' | 'jpg'
     filenamePrefix: 'snaploop-capture',
     autoSave: true
@@ -38,6 +41,14 @@
     screenStreamStatus: document.getElementById('screenStreamStatus'),
     connectScreenBtn: document.getElementById('connectScreenBtn'),
     loopPresets: Array.from(document.querySelectorAll('.loop-preset')),
+    targetTabs: Array.from(document.querySelectorAll('.target-tab')),
+    elementTargetPanel: document.getElementById('elementTargetPanel'),
+    coordsTargetPanel: document.getElementById('coordsTargetPanel'),
+    pickElementBtn: document.getElementById('pickElementBtn'),
+    previewElementBtn: document.getElementById('previewElementBtn'),
+    selectedElementBox: document.getElementById('selectedElementBox'),
+    selectedElementLabel: document.getElementById('selectedElementLabel'),
+    customSelectorInput: document.getElementById('customSelectorInput'),
     pickClickBtn: document.getElementById('pickClickBtn'),
     previewClickBtn: document.getElementById('previewClickBtn'),
     clickX: document.getElementById('clickX'),
@@ -65,7 +76,6 @@
     screenVideo: document.getElementById('screenVideo')
   };
 
-  // Hide pop-out button if already in pop-out window
   if (new URLSearchParams(window.location.search).get('popout') === '1') {
     el.popoutBtn.classList.add('hidden');
   }
@@ -118,6 +128,10 @@
         rect: { ...DEFAULT_SETTINGS.rect, ...(stored.snaploopSettings.rect || {}) },
         clickPoint: { ...DEFAULT_SETTINGS.clickPoint, ...(stored.snaploopSettings.clickPoint || {}) }
       };
+      // Ensure upgraded users without clickTargetMode default to 'element'
+      if (!stored.snaploopSettings.clickTargetMode) {
+        settings.clickTargetMode = 'element';
+      }
     }
     renderSettingsToUI();
   }
@@ -141,7 +155,28 @@
     el.rectW.value = Math.round(settings.rect.width);
     el.rectH.value = Math.round(settings.rect.height);
 
-    // Click Point Inputs
+    // Click Target Mode Tabs (Dynamic Button vs Fixed Coords)
+    const tMode = settings.clickTargetMode === 'coordinates' ? 'coordinates' : 'element';
+    el.targetTabs.forEach((tab) => {
+      tab.classList.toggle('active', tab.dataset.targetMode === tMode);
+    });
+    el.elementTargetPanel.classList.toggle('hidden', tMode !== 'element');
+    el.coordsTargetPanel.classList.toggle('hidden', tMode !== 'coordinates');
+
+    // Dynamic Button Summary
+    if (settings.elementTarget && (settings.elementTarget.label || settings.elementTarget.customSelector)) {
+      el.selectedElementBox.classList.remove('empty');
+      const lbl = settings.elementTarget.label || 'Custom CSS Selector';
+      el.selectedElementLabel.textContent = `Tracking: ${lbl}`;
+      el.customSelectorInput.value =
+        settings.elementTarget.customSelector || settings.elementTarget.exactSelector || '';
+    } else {
+      el.selectedElementBox.classList.add('empty');
+      el.selectedElementLabel.textContent = 'No button selected yet — click "Pick Button"';
+      el.customSelectorInput.value = '';
+    }
+
+    // Fixed Click Point Inputs
     el.clickX.value = Math.round(settings.clickPoint.x);
     el.clickY.value = Math.round(settings.clickPoint.y);
     const labelStr = settings.clickPoint.label ? ` • ${settings.clickPoint.label}` : '';
@@ -164,7 +199,7 @@
     el.autoSaveToggle.checked = Boolean(settings.autoSave);
   }
 
-  // Target Web Tab Discovery (works from both Side Panel and floating pop-out window)
+  // Target Web Tab Discovery
   async function getTargetWebTab() {
     let win = null;
     try {
@@ -214,7 +249,7 @@
   async function ensureContentScript(tabId) {
     try {
       const ping = await chrome.tabs.sendMessage(tabId, { type: 'SNAPLOOP_PING' });
-      if (ping && ping.ok) return ping;
+      if (ping && ping.ok && ping.version === '1.1.0') return ping;
     } catch (_) {}
 
     await chrome.scripting.executeScript({
@@ -223,7 +258,7 @@
     });
 
     const pingAfter = await chrome.tabs.sendMessage(tabId, { type: 'SNAPLOOP_PING' });
-    return pingAfter || { ok: true, dpr: 1, viewportWidth: 1280, viewportHeight: 720 };
+    return pingAfter || { ok: true, version: '1.1.0', dpr: 1, viewportWidth: 1280, viewportHeight: 720 };
   }
 
   async function clearTabOverlays(tabId) {
@@ -283,7 +318,6 @@
         });
       }
 
-      // Wait briefly until first video frame dimensions settle
       let tries = 0;
       while ((el.screenVideo.videoWidth === 0 || el.screenVideo.readyState < 2) && tries < 25) {
         await sleep(80);
@@ -293,7 +327,7 @@
       updateScreenStreamBadge();
       setStatus('Full screen display connected and ready for capture.', 'success');
       return true;
-    } catch (err) {
+    } catch (_) {
       screenStream = null;
       updateScreenStreamBadge();
       throw new Error('Full screen permission was cancelled or denied.');
@@ -311,7 +345,6 @@
   }
 
   async function captureVisibleTabSafe(windowId) {
-    // Respect Chrome's MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND (~2/sec) quota
     const minIntervalMs = 560;
     const elapsed = Date.now() - lastTabCaptureTime;
     if (elapsed < minIntervalMs) {
@@ -336,7 +369,6 @@
     if (mode === 'fullscreen') {
       if (!isScreenStreamActive()) {
         await connectScreenStream();
-        // Give the screen picker dialog time to fully disappear from the monitor
         await sleep(350);
       }
       const vw = el.screenVideo.videoWidth;
@@ -375,7 +407,6 @@
       };
     }
 
-    // Mode === 'rectangle': scale CSS viewport coordinates accurately to captured pixel dimensions
     let viewportWidth = settings.rect.viewportWidth || 0;
     let viewportHeight = settings.rect.viewportHeight || 0;
     try {
@@ -529,6 +560,24 @@
     settings.sequenceOrder = el.sequenceOrder.value;
     settings.filenamePrefix = sanitizeFilenamePrefix(el.filenamePrefix.value);
     settings.autoSave = el.autoSaveToggle.checked;
+
+    const customSel = el.customSelectorInput.value.trim();
+    if (settings.elementTarget) {
+      // Only set customSelector override if user edited away from the auto-detected exactSelector
+      if (customSel && customSel !== settings.elementTarget.exactSelector) {
+        settings.elementTarget.customSelector = customSel;
+      } else if (!customSel) {
+        settings.elementTarget.customSelector = '';
+      }
+    } else if (customSel) {
+      settings.elementTarget = {
+        tagName: '',
+        exactSelector: customSel,
+        relaxedSelector: customSel,
+        customSelector: customSel,
+        label: customSel
+      };
+    }
   }
 
   // Single Snapshot Handler
@@ -574,21 +623,42 @@
     const tab = await getTargetWebTab();
     await waitForTabComplete(tab.id);
     await ensureContentScript(tab.id);
+
+    if (settings.clickTargetMode === 'element') {
+      const res = await chrome.tabs.sendMessage(tab.id, {
+        type: 'SNAPLOOP_PERFORM_CLICK',
+        targetMode: 'element',
+        elementTarget: settings.elementTarget
+      });
+      if (!res || !res.ok) {
+        const err = new Error((res && res.error) || 'Target button could not be located on the page.');
+        err.notFound = Boolean(res && res.notFound);
+        throw err;
+      }
+      return { tabId: tab.id, label: res.label, x: res.x, y: res.y };
+    }
+
     const res = await chrome.tabs.sendMessage(tab.id, {
       type: 'SNAPLOOP_PERFORM_CLICK',
+      targetMode: 'coordinates',
       x: settings.clickPoint.x,
       y: settings.clickPoint.y
     });
     if (!res || !res.ok) {
       throw new Error((res && res.error) || `Could not click at (${settings.clickPoint.x}, ${settings.clickPoint.y}).`);
     }
-    return { tabId: tab.id, label: res.label };
+    return { tabId: tab.id, label: res.label, x: settings.clickPoint.x, y: settings.clickPoint.y };
   }
 
   async function runAutomationLoop() {
     if (isLoopRunning) return;
     syncInputsToSettings();
     saveSettings();
+
+    if (settings.clickTargetMode === 'element' && !settings.elementTarget) {
+      setStatus('Click "Pick Button" first to select the dynamic button you want to automate.', 'error');
+      return;
+    }
 
     const total = Math.max(1, Math.min(999, Number(settings.loopCount) || 1));
     const delayMs = Math.max(250, Number(settings.loopDelay) || 1000);
@@ -597,12 +667,11 @@
 
     stopRequested = false;
     const runFrames = [];
+    let endedBecauseButtonGone = false;
 
     try {
-      // Validate active web tab upfront
       await getTargetWebTab();
 
-      // If Full Screen mode is chosen, connect screen once upfront before looping
       if (mode === 'fullscreen' && !isScreenStreamActive()) {
         setStatus('Select the screen to capture for the automation loop...', 'info');
         await connectScreenStream();
@@ -616,9 +685,19 @@
         setLoopRunningUI(true, i, total);
 
         if (order === 'click_then_snap') {
-          setStatus(`Loop ${i}/${total}: Clicking (${settings.clickPoint.x}, ${settings.clickPoint.y})...`, 'info');
-          const clickInfo = await performAutomatedClickOnActiveTab();
+          setStatus(`Loop ${i}/${total}: Locating & clicking target button...`, 'info');
+          let clickInfo;
+          try {
+            clickInfo = await performAutomatedClickOnActiveTab();
+          } catch (clickErr) {
+            if (clickErr.notFound && runFrames.length > 0) {
+              endedBecauseButtonGone = true;
+              break;
+            }
+            throw clickErr;
+          }
 
+          setStatus(`Loop ${i}/${total}: Clicked at live position (${clickInfo.x}, ${clickInfo.y}) — waiting...`, 'info');
           await interruptibleWait(delayMs);
           if (stopRequested) break;
 
@@ -629,7 +708,7 @@
           runFrames.push(frame);
           updateGalleryUI();
         } else {
-          // snap_then_click: Capture current view first, then click and wait for next iteration
+          // snap_then_click: Capture current view first, then locate & click dynamic button
           setStatus(`Loop ${i}/${total}: Capturing ${mode} screenshot...`, 'info');
           const frame = await captureSingleFrame(mode);
           capturedFrames.push(frame);
@@ -639,10 +718,19 @@
           if (stopRequested) break;
 
           if (i < total) {
-            setStatus(`Loop ${i}/${total}: Clicking (${settings.clickPoint.x}, ${settings.clickPoint.y})...`, 'info');
-            const clickInfo = await performAutomatedClickOnActiveTab();
-            await interruptibleWait(delayMs);
-            await waitForTabComplete(clickInfo.tabId);
+            setStatus(`Loop ${i}/${total}: Locating & clicking target button...`, 'info');
+            try {
+              const clickInfo = await performAutomatedClickOnActiveTab();
+              setStatus(`Loop ${i}/${total}: Clicked at live position (${clickInfo.x}, ${clickInfo.y}) — waiting...`, 'info');
+              await interruptibleWait(delayMs);
+              await waitForTabComplete(clickInfo.tabId);
+            } catch (clickErr) {
+              if (clickErr.notFound) {
+                endedBecauseButtonGone = true;
+                break;
+              }
+              throw clickErr;
+            }
           }
         }
       }
@@ -656,6 +744,12 @@
 
       if (settings.autoSave) {
         await exportFrames(runFrames, settings.outputFormat);
+        if (endedBecauseButtonGone) {
+          setStatus(
+            `Target button reached end after ${runFrames.length} page(s) — saved ${runFrames.length} captured screenshot(s) automatically.`,
+            'success'
+          );
+        }
       } else {
         setStatus(
           `Loop finished (${runFrames.length} screenshot${runFrames.length > 1 ? 's' : ''}). Click Save Captured to export.`,
@@ -674,7 +768,7 @@
       url: chrome.runtime.getURL('sidepanel.html?popout=1'),
       type: 'popup',
       width: 390,
-      height: 780
+      height: 800
     });
   });
 
@@ -688,8 +782,17 @@
     });
   });
 
-  // Coordinate inputs
-  function bindCoordInputs() {
+  // Switch between Dynamic Button and Fixed X, Y Coordinates
+  el.targetTabs.forEach((tab) => {
+    tab.addEventListener('click', () => {
+      settings.clickTargetMode = tab.dataset.targetMode;
+      renderSettingsToUI();
+      saveSettings();
+    });
+  });
+
+  // Coordinate & Selector inputs
+  function bindInputs() {
     const syncRect = () => {
       settings.rect.x = Math.max(0, Number(el.rectX.value) || 0);
       settings.rect.y = Math.max(0, Number(el.rectY.value) || 0);
@@ -713,8 +816,14 @@
       inp.addEventListener('input', syncClick);
       inp.addEventListener('change', syncClick);
     });
+
+    el.customSelectorInput.addEventListener('change', () => {
+      syncInputsToSettings();
+      renderSettingsToUI();
+      saveSettings();
+    });
   }
-  bindCoordInputs();
+  bindInputs();
 
   // Interactive Pickers & Previews on Webpage
   el.pickRectBtn.addEventListener('click', async () => {
@@ -743,12 +852,49 @@
     }
   });
 
+  // Dynamic Button Picker & Live Test Finder
+  el.pickElementBtn.addEventListener('click', async () => {
+    try {
+      const tab = await getTargetWebTab();
+      await ensureContentScript(tab.id);
+      await chrome.tabs.sendMessage(tab.id, { type: 'SNAPLOOP_START_ELEMENT_PICKER' });
+      setStatus('Hover over the button you want to automate (e.g. the > Next button) and click it...', 'info');
+    } catch (err) {
+      setStatus(err.message || String(err), 'error');
+    }
+  });
+
+  el.previewElementBtn.addEventListener('click', async () => {
+    syncInputsToSettings();
+    if (!settings.elementTarget) {
+      setStatus('No button selected yet. Click "Pick Button" first.', 'error');
+      return;
+    }
+    try {
+      const tab = await getTargetWebTab();
+      await ensureContentScript(tab.id);
+      const res = await chrome.tabs.sendMessage(tab.id, {
+        type: 'SNAPLOOP_PREVIEW_OVERLAY',
+        elementTarget: settings.elementTarget,
+        durationMs: 1600
+      });
+      if (!res || !res.ok) {
+        setStatus((res && res.error) || 'Target button not found on the current page.', 'error');
+      } else {
+        setStatus(`Found ${res.label} at live position (${res.x}, ${res.y}).`, 'success');
+      }
+    } catch (err) {
+      setStatus(err.message || String(err), 'error');
+    }
+  });
+
+  // Fixed X, Y Picker & Preview
   el.pickClickBtn.addEventListener('click', async () => {
     try {
       const tab = await getTargetWebTab();
       await ensureContentScript(tab.id);
       await chrome.tabs.sendMessage(tab.id, { type: 'SNAPLOOP_START_CLICK_PICKER' });
-      setStatus('Click the target button on the active webpage to capture its X, Y coordinates...', 'info');
+      setStatus('Click any fixed X, Y point on the active webpage...', 'info');
     } catch (err) {
       setStatus(err.message || String(err), 'error');
     }
@@ -763,7 +909,7 @@
         point: settings.clickPoint,
         durationMs: 1400
       });
-      setStatus(`Showing click target marker at (${settings.clickPoint.x}, ${settings.clickPoint.y}).`, 'info');
+      setStatus(`Showing fixed target marker at (${settings.clickPoint.x}, ${settings.clickPoint.y}).`, 'info');
     } catch (err) {
       setStatus(err.message || String(err), 'error');
     }
@@ -867,7 +1013,7 @@
     }
   });
 
-  // Listen for Picked Coordinates from Content Script & Storage Sync
+  // Listen for Picked Region / Dynamic Button / Coordinates from Content Script
   chrome.runtime.onMessage.addListener((message) => {
     if (!message || typeof message.type !== 'string') return;
 
@@ -879,11 +1025,20 @@
         `Rectangle set: X=${message.rect.x}, Y=${message.rect.y}, ${message.rect.width}×${message.rect.height} px.`,
         'success'
       );
+    } else if (message.type === 'SNAPLOOP_ELEMENT_PICKED' && message.elementTarget) {
+      settings.clickTargetMode = 'element';
+      settings.elementTarget = message.elementTarget;
+      renderSettingsToUI();
+      setStatus(
+        `Dynamic button locked: ${message.elementTarget.label} — will track its position automatically.`,
+        'success'
+      );
     } else if (message.type === 'SNAPLOOP_CLICK_PICKED' && message.point) {
+      settings.clickTargetMode = 'coordinates';
       settings.clickPoint = message.point;
       renderSettingsToUI();
       setStatus(
-        `Click target set: (${message.point.x}, ${message.point.y}) on ${message.point.label || 'page'}.`,
+        `Fixed click target set: (${message.point.x}, ${message.point.y}) on ${message.point.label || 'page'}.`,
         'success'
       );
     } else if (message.type === 'SNAPLOOP_PICK_CANCELLED') {
@@ -892,14 +1047,12 @@
   });
 
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'storage' || area === 'local') {
-      if (changes.snaploopSettings && changes.snaploopSettings.newValue) {
-        settings = {
-          ...settings,
-          ...changes.snaploopSettings.newValue
-        };
-        renderSettingsToUI();
-      }
+    if (area === 'local' && changes.snaploopSettings && changes.snaploopSettings.newValue) {
+      settings = {
+        ...settings,
+        ...changes.snaploopSettings.newValue
+      };
+      renderSettingsToUI();
     }
   });
 

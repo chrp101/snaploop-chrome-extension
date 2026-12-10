@@ -14,7 +14,7 @@
         <img src="icons/icon32.png" alt="SnapLoop" class="brand-icon" />
         <div class="brand-text">
           <span class="brand-title">SnapLoop</span>
-          <span class="version-badge">v1.0.0</span>
+          <span class="version-badge">v1.1.0</span>
         </div>
       </div>
       <div class="topbar-actions">
@@ -151,20 +151,59 @@
           <button type="button" class="loop-preset" data-loops="3">3×</button>
           <button type="button" class="loop-preset active" data-loops="5">5×</button>
           <button type="button" class="loop-preset" data-loops="10">10×</button>
-          <button type="button" class="loop-preset" data-loops="25">25×</button>
+          <button type="button" class="loop-preset" data-loops="20">20×</button>
         </div>
       </div>
 
-      <!-- Target Button Click Coordinates -->
-      <div class="subpanel">
+      <!-- Click Target Mode Switcher: Dynamic Button vs Fixed Coordinates -->
+      <div class="target-mode-tabs" role="tablist" aria-label="Click Target Type">
+        <button type="button" class="target-tab active" data-target-mode="element">
+          Dynamic Button (Smart)
+        </button>
+        <button type="button" class="target-tab" data-target-mode="coordinates">
+          Fixed X, Y Coords
+        </button>
+      </div>
+
+      <!-- Mode A: Dynamic Moving Button / Element -->
+      <div id="elementTargetPanel" class="subpanel">
         <div class="subpanel-header">
-          <span>Button Click Coordinates</span>
+          <span>Target Button (Tracks Position)</span>
+          <div class="inline-btns">
+            <button id="pickElementBtn" type="button" class="btn-chip success-accent">
+              <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8">
+                <rect x="2" y="3" width="12" height="10" rx="2"/>
+                <path d="M6.5 6l3 2-3 2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              Pick Button
+            </button>
+            <button id="previewElementBtn" type="button" class="btn-chip" title="Find and highlight this button at its current position on the page">
+              Test Find
+            </button>
+          </div>
+        </div>
+
+        <div id="selectedElementBox" class="element-summary empty">
+          <span class="elem-dot"></span>
+          <span id="selectedElementLabel">No button selected yet — click "Pick Button"</span>
+        </div>
+
+        <label class="field mt-8">
+          <span>Detected / Custom CSS Selector (optional override)</span>
+          <input id="customSelectorInput" type="text" placeholder="Auto-matched via smart button fingerprint" />
+        </label>
+      </div>
+
+      <!-- Mode B: Fixed Static X, Y Coordinates -->
+      <div id="coordsTargetPanel" class="subpanel hidden">
+        <div class="subpanel-header">
+          <span>Fixed Click Coordinates</span>
           <div class="inline-btns">
             <button id="pickClickBtn" type="button" class="btn-chip danger-accent">
               <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8">
                 <circle cx="8" cy="8" r="5"/><circle cx="8" cy="8" r="1.5" fill="currentColor"/>
               </svg>
-              Pick Target
+              Pick X, Y
             </button>
             <button id="previewClickBtn" type="button" class="btn-chip" title="Show click target marker on page">Test</button>
           </div>
@@ -197,8 +236,8 @@
       <label class="field mt-8">
         <span>Loop Step Sequence</span>
         <select id="sequenceOrder">
-          <option value="click_then_snap">Click Button &rarr; Wait &rarr; Capture Screenshot</option>
           <option value="snap_then_click">Capture Screenshot &rarr; Click Button &rarr; Wait</option>
+          <option value="click_then_snap">Click Button &rarr; Wait &rarr; Capture Screenshot</option>
         </select>
       </label>
 
@@ -279,7 +318,7 @@
     </section>
 
     <!-- Status Bar & Captured Session Gallery -->
-    <div id="statusBanner" class="status-banner">Ready. Select a capture mode or configure a loop.</div>
+    <div id="statusBanner" class="status-banner">Ready. Select a capture mode or pick a dynamic button to loop.</div>
 
     <section class="card gallery-card">
       <div class="card-header">
@@ -291,7 +330,7 @@
     </section>
   </div>
 
-  <!-- Hidden video & canvas elements used for Full Screen stream & cropping -->
+  <!-- Hidden video element used for Full Screen stream -->
   <video id="screenVideo" class="hidden-media" muted playsinline></video>
 
   <script src="lib/pdf-builder.js"></script>

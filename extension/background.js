@@ -1,4 +1,4 @@
-// SnapLoop Background Service Worker (Manifest V3)
+// SnapLoop Background Service Worker (Manifest V3 — v1.1.0)
 
 async function configureSidePanel() {
   try {
@@ -20,9 +20,8 @@ chrome.runtime.onStartup.addListener(() => {
 
 configureSidePanel();
 
-// Persist picked coordinates from content script into chrome.storage.local
-// so coordinates are always saved even if the UI panel is popped out or reloaded.
-chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+// Persist picked region, dynamic button fingerprint, or fixed coordinates into chrome.storage.local
+chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (!message || typeof message.type !== 'string') {
     return false;
   }
@@ -42,11 +41,27 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message.type === 'SNAPLOOP_ELEMENT_PICKED' && message.elementTarget) {
+    chrome.storage.local.get(['snaploopSettings'], (res) => {
+      const current = res.snaploopSettings || {};
+      const updated = {
+        ...current,
+        clickTargetMode: 'element',
+        elementTarget: message.elementTarget
+      };
+      chrome.storage.local.set({ snaploopSettings: updated }, () => {
+        sendResponse({ ok: true });
+      });
+    });
+    return true;
+  }
+
   if (message.type === 'SNAPLOOP_CLICK_PICKED' && message.point) {
     chrome.storage.local.get(['snaploopSettings'], (res) => {
       const current = res.snaploopSettings || {};
       const updated = {
         ...current,
+        clickTargetMode: 'coordinates',
         clickPoint: message.point
       };
       chrome.storage.local.set({ snaploopSettings: updated }, () => {
